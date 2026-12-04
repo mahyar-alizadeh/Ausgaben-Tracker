@@ -1,90 +1,64 @@
-// ---------- 1. Einstellungen und Variablen ----------
+// ---------- Einstellungen ----------
 
 const SUPABASE_URL = "https://vzhacopmsznqmcfykhxn.supabase.co";
-const SUPABASE_KEY = "sb_publishable_lWUwFUhCBZbTe6KFyAEy5A_Q2kEgE0M";
+const SUPABASE_KEY = "sb_publishable_lWUwFUhCBZbTe6KFyAEy5A_Q2kEgE0M"; // öffentlicher Schlüssel
 
-// Die 12 Kategorien, die jeder neue Benutzer am Anfang hat
+// Kategorien, die ein neuer Benutzer am Anfang hat
 const STANDARD_KATEGORIEN = ["Wohnen", "Krankenkasse", "Steuern", "Handy/Internet", "Lebensmittel", "Verpflegung auswärts", "ÖV", "Freizeit", "Kleidung", "Rücklagen", "Abonnement", "Versicherung"];
 
-// Farben für die Kategorien in den Diagrammen. Eine Kategorie hat immer die gleiche Farbe (je nach Platz in der Liste).
+// Farben für die Diagramme
 const FARBEN = ["#2563eb", "#dc2626", "#d97706", "#7c3aed", "#059669", "#0891b2", "#db2777", "#65a30d", "#64748b", "#ea580c", "#4f46e5", "#0d9488"];
 
-// Alle Daten des Benutzers: eine Liste mit Ausgaben und eine Liste mit Kategorien
 let daten = { ausgaben: [], kategorien: STANDARD_KATEGORIEN.slice() };
 let angemeldeterBenutzer = null;
-let gewählterMonat = heute().slice(0, 7);   // Format JJJJ-MM, am Anfang der aktuelle Monat
-let kreisDiagramm, balkenDiagramm;           // merken sich die Diagramme, damit sie neu gezeichnet werden können
+let gewählterMonat = heute().slice(0, 7); 
+let kreisDiagramm, balkenDiagramm;
 
-// Verbindung zu Supabase (Datenbank und Anmeldung)
 const verbindung = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-// ---------- 2. Hilfsfunktionen ----------
+// ---------- Hilfsfunktionen ----------
 
-// Kurzform, um ein Element der Seite über seine ID zu holen
 const holen = id => document.getElementById(id);
-
-// Zahl als Frankenbetrag formatieren, zum Beispiel 1850 wird zu 1'850.00
 const alsFranken = zahl => zahl.toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-// Farbe einer Kategorie bestimmen
 const farbeVon = kategorie => FARBEN[daten.kategorien.indexOf(kategorie) % FARBEN.length];
-
-// Alle Beträge einer Liste von Ausgaben zusammenzählen
 const summeVon = liste => liste.reduce((summe, ausgabe) => summe + ausgabe.betrag, 0);
-
-// Alle Ausgaben eines Monats herausfiltern (das Datum beginnt mit JJJJ-MM)
 const ausgabenImMonat = monat => daten.ausgaben.filter(ausgabe => ausgabe.datum.startsWith(monat));
 
-// Heutiges Datum als JJJJ-MM-TT in lokaler Zeit (toISOString würde die UTC-Zeit liefern, die um einen Tag abweichen kann)
+// Datum von heute als JJJJ-MM-TT
 function heute() {
   const jetzt = new Date();
   return jetzt.getFullYear() + "-" + String(jetzt.getMonth() + 1).padStart(2, "0") + "-" + String(jetzt.getDate()).padStart(2, "0");
 }
 
-// Einen Monat um einige Monate vor oder zurück verschieben, zum Beispiel ("2026-11", 1) ergibt "2026-12"
 function verschiebeMonat(monat, differenz) {
   const [jahr, nummer] = monat.split("-").map(Number);
   const ergebnis = new Date(jahr, nummer - 1 + differenz, 1);
   return ergebnis.getFullYear() + "-" + String(ergebnis.getMonth() + 1).padStart(2, "0");
 }
 
-// Monat als Text schreiben, zum Beispiel "2026-11" wird zu "November 2026"
 function monatsname(monat) {
   const [jahr, nummer] = monat.split("-").map(Number);
   return new Date(jahr, nummer - 1, 1).toLocaleDateString("de-CH", { month: "long", year: "numeric" });
 }
 
-// ---------- 3. Speichern und Laden (Supabase) ----------
+// ---------- Speichern und Laden ----------
 
-// Speichert alle Daten als ein JSON-Dokument in der Tabelle "daten".
-// Die Row Level Security in Supabase sorgt dafür, dass jeder nur seine eigene Zeile sieht.
+// Alle Daten werden als ein JSON in der Tabelle "daten" gespeichert, eine Zeile pro Benutzer
 async function speichern() {
   if (!angemeldeterBenutzer) return;
   const { error } = await verbindung.from("daten").upsert({ user_id: angemeldeterBenutzer.id, inhalt: daten });
   if (error) holen("datenfehler").textContent = "Speichern fehlgeschlagen: " + error.message;
 }
 
-// Lädt die Daten des angemeldeten Benutzers aus Supabase.
-// Ältere Einträge verwenden englische Namen (exp, cats, amt, date, cat, note), deshalb werden beide Varianten gelesen.
 async function laden() {
   const { data, error } = await verbindung.from("daten").select("inhalt").maybeSingle();
   if (error) throw error;
-  const inhalt = data && data.inhalt;
-  const alteAusgaben = inhalt && (inhalt.ausgaben || inhalt.exp);
-  if (!alteAusgaben) return;
-  daten.kategorien = inhalt.kategorien || inhalt.cats || daten.kategorien;
-  daten.ausgaben = alteAusgaben.map(a => ({
-    id: a.id,
-    betrag: a.betrag ?? a.amt,
-    datum: a.datum || a.date,
-    kategorie: a.kategorie || a.cat,
-    notiz: a.notiz ?? a.note ?? ""
-  }));
+  if (data && data.inhalt.ausgaben) daten = data.inhalt;
 }
 
-// ---------- 4. Anzeige ----------
+// ---------- Anzeige ----------
 
-// Baut die Auswahlliste im Formular und die Liste im Löschfenster aus den aktuellen Kategorien neu auf
+// Füllt das Dropdown im Formular und die Liste im Löschfenster
 function kategorienAnzeigen() {
   const bisherGewählt = holen("kategorie").value;
   holen("kategorie").innerHTML = "";
@@ -107,7 +81,6 @@ function kategorienAnzeigen() {
   });
 }
 
-// Erstellt eine Tabellenzelle mit Text (und wenn gewünscht mit einer CSS-Klasse)
 function zelleErstellen(text, klasse) {
   const zelle = document.createElement("td");
   zelle.textContent = text;
@@ -115,8 +88,7 @@ function zelleErstellen(text, klasse) {
   return zelle;
 }
 
-// Hauptfunktion der Anzeige: zeigt den gewählten Monat mit Gesamtsumme, Summen pro Kategorie, Einträgen und Diagrammen.
-// Sie wird nach jeder Änderung (Ausgabe erfassen, löschen, Monat wechseln) neu aufgerufen.
+// Zeichnet alles für den gewählten Monat neu
 function anzeigen() {
   const ausgaben = ausgabenImMonat(gewählterMonat).sort((a, b) => b.datum.localeCompare(a.datum));
   const gesamt = summeVon(ausgaben);
@@ -124,14 +96,13 @@ function anzeigen() {
   holen("monatstitel").textContent = "Ausgaben im " + monatsname(gewählterMonat);
   holen("gesamtsumme").textContent = alsFranken(gesamt);
 
-  // Summe und Anzahl pro Kategorie berechnen
+  // Summe und Anzahl pro Kategorie
   const proKategorie = {};
   ausgaben.forEach(ausgabe => {
     if (!proKategorie[ausgabe.kategorie]) proKategorie[ausgabe.kategorie] = { anzahl: 0, summe: 0 };
     proKategorie[ausgabe.kategorie].anzahl++;
     proKategorie[ausgabe.kategorie].summe += ausgabe.betrag;
   });
-  // Nur Kategorien mit Ausgaben, die grösste Summe zuerst
   const genutzteKategorien = Object.keys(proKategorie).sort((a, b) => proKategorie[b].summe - proKategorie[a].summe);
 
   // Tabelle "Summen pro Kategorie"
@@ -152,7 +123,7 @@ function anzeigen() {
     holen("summentabelle").appendChild(zeile);
   });
 
-  // Tabelle mit den einzelnen Einträgen, jeder mit einem Löschen-Knopf
+  // Tabelle mit den Einträgen
   holen("eintragstabelle").innerHTML = "";
   if (ausgaben.length === 0) {
     holen("eintragstabelle").innerHTML = '<tr><td class="leer" colspan="5">Keine Einträge. Erfasse links deine erste Ausgabe.</td></tr>';
@@ -182,22 +153,19 @@ function anzeigen() {
   diagrammeZeichnen(genutzteKategorien, proKategorie);
 }
 
-// Zeichnet die zwei Diagramme mit Chart.js: ein Kreisdiagramm und ein gestapeltes Balkendiagramm
 function diagrammeZeichnen(genutzteKategorien, proKategorie) {
   Chart.defaults.color = "#101828";
-  // Alte Diagramme zuerst entfernen, sonst legen sich die neuen darüber
   if (kreisDiagramm) kreisDiagramm.destroy();
   if (balkenDiagramm) balkenDiagramm.destroy();
 
-  // Kreisdiagramm: Verteilung der Ausgaben im gewählten Monat
+  // Kreisdiagramm für den gewählten Monat
   kreisDiagramm = new Chart(holen("kreisdiagramm"), {
     type: "doughnut",
     data: {
       labels: genutzteKategorien,
       datasets: [{
         data: genutzteKategorien.map(name => +proKategorie[name].summe.toFixed(2)),
-        backgroundColor: genutzteKategorien.map(farbeVon),
-        borderColor: "#ffffff"
+        backgroundColor: genutzteKategorien.map(farbeVon)
       }]
     },
     options: {
@@ -208,7 +176,7 @@ function diagrammeZeichnen(genutzteKategorien, proKategorie) {
     }
   });
 
-  // Balkendiagramm: Verteilung auf die Kategorien in den letzten 6 Monaten (gestapelt)
+  // Balkendiagramm für die letzten 6 Monate
   const monate = [5, 4, 3, 2, 1, 0].map(zurück => verschiebeMonat(gewählterMonat, -zurück));
   const datensätze = daten.kategorien.map(name => ({
     label: name,
@@ -235,15 +203,21 @@ function diagrammeZeichnen(genutzteKategorien, proKategorie) {
   });
 }
 
-// ---------- 5. Aktionen ----------
+// ---------- Aktionen ----------
 
-// Formular "Ausgabe erfassen": prüft Betrag und Datum, speichert die Ausgabe und springt in den Monat der Ausgabe
+// Neue Ausgabe speichern und in den Monat der Ausgabe springen
 holen("erfassungsformular").addEventListener("submit", ereignis => {
   ereignis.preventDefault();
   const betrag = parseFloat(holen("betrag").value);
   const datum = holen("datum").value;
-  if (!(betrag > 0)) return holen("formularfehler").textContent = "Bitte einen Betrag grösser als 0 eingeben.";
-  if (!datum) return holen("formularfehler").textContent = "Bitte ein Datum wählen.";
+  if (isNaN(betrag) || betrag <= 0) {
+    holen("formularfehler").textContent = "Bitte einen Betrag grösser als 0 eingeben.";
+    return;
+  }
+  if (!datum) {
+    holen("formularfehler").textContent = "Bitte ein Datum wählen.";
+    return;
+  }
   holen("formularfehler").textContent = "";
 
   daten.ausgaben.push({
@@ -260,7 +234,7 @@ holen("erfassungsformular").addEventListener("submit", ereignis => {
   anzeigen();
 });
 
-// Eigene Kategorie hinzufügen (leere und doppelte Namen werden ignoriert)
+// Eigene Kategorie hinzufügen, leer oder doppelt wird ignoriert
 holen("kategorieHinzufügen").onclick = () => {
   const name = holen("neueKategorie").value.trim();
   const schonVorhanden = daten.kategorien.some(k => k.toLowerCase() === name.toLowerCase());
@@ -273,8 +247,7 @@ holen("kategorieHinzufügen").onclick = () => {
   anzeigen();
 };
 
-// Monat wechseln: Das Datumsfeld springt in den gewählten Monat (aktueller Monat = heute, sonst der 1.).
-// So landet eine neue Ausgabe im Monat, den man gerade ansieht.
+// Beim Monatswechsel springt auch das Datum im Formular mit
 function monatWechseln(monat) {
   gewählterMonat = monat;
   holen("datum").value = monat === heute().slice(0, 7) ? heute() : monat + "-01";
@@ -286,14 +259,12 @@ holen("monatswahl").onchange = ereignis => {
   if (ereignis.target.value) monatWechseln(ereignis.target.value);
 };
 
-// Bestätigungsfenster "Sind Sie sicher?". Die Funktion wartet auf die Antwort und liefert true bei "Ja", false bei "Abbrechen" oder Esc.
-function bestätigen(titel, text, jaBeschriftung) {
+// Fenster "Sind Sie sicher?" – gibt true zurück bei "Ja", sonst false
+function bestätigen(text) {
   return new Promise(fertig => {
     const fenster = holen("bestätigungDialog");
     let antwort = false;
-    holen("bestätigungTitel").textContent = titel;
     holen("bestätigungText").textContent = text;
-    holen("bestätigungJa").textContent = jaBeschriftung;
     holen("bestätigungJa").onclick = () => { antwort = true; fenster.close(); };
     holen("bestätigungNein").onclick = () => fenster.close();
     fenster.onclose = () => fertig(antwort);
@@ -301,7 +272,6 @@ function bestätigen(titel, text, jaBeschriftung) {
   });
 }
 
-// Fenster zum Löschen von Kategorien öffnen und schliessen
 holen("kategorienÖffnen").onclick = () => {
   holen("kategorienFehler").textContent = "";
   kategorienAnzeigen();
@@ -309,17 +279,23 @@ holen("kategorienÖffnen").onclick = () => {
 };
 holen("kategorienSchliessen").onclick = () => holen("kategorienDialog").close();
 
-// Ausgewählte Kategorien löschen (auch Standard-Kategorien). Zugehörige Ausgaben werden mitgelöscht, deshalb gibt es vorher eine Bestätigung.
+// Ausgewählte Kategorien löschen, die Ausgaben darin werden auch gelöscht
 holen("kategorienLöschen").onclick = async () => {
-  const gewählt = [...holen("kategorienAuswahl").querySelectorAll("input:checked")].map(kästchen => kästchen.value);
+  const gewählt = [...holen("kategorienAuswahl").querySelectorAll("input:checked")].map(k => k.value);
   holen("kategorienFehler").textContent = "";
-  if (gewählt.length === 0) return holen("kategorienFehler").textContent = "Bitte mindestens eine Kategorie auswählen.";
-  if (gewählt.length >= daten.kategorien.length) return holen("kategorienFehler").textContent = "Mindestens eine Kategorie muss bestehen bleiben.";
+  if (gewählt.length === 0) {
+    holen("kategorienFehler").textContent = "Bitte mindestens eine Kategorie auswählen.";
+    return;
+  }
+  if (gewählt.length >= daten.kategorien.length) {
+    holen("kategorienFehler").textContent = "Mindestens eine Kategorie muss bestehen bleiben.";
+    return;
+  }
 
   const anzahlAusgaben = daten.ausgaben.filter(a => gewählt.includes(a.kategorie)).length;
   let text = gewählt.length + " Kategorie(n) löschen?";
   if (anzahlAusgaben > 0) text = gewählt.length + " Kategorie(n) löschen? Dabei werden auch " + anzahlAusgaben + " zugehörige Ausgaben gelöscht.";
-  if (!(await bestätigen("Sind Sie sicher?", text, "Ja, löschen"))) return;
+  if (!(await bestätigen(text))) return;
 
   daten.kategorien = daten.kategorien.filter(k => !gewählt.includes(k));
   daten.ausgaben = daten.ausgaben.filter(a => !gewählt.includes(a.kategorie));
@@ -328,9 +304,9 @@ holen("kategorienLöschen").onclick = async () => {
   anzeigen();
 };
 
-// ---------- 6. Anmeldung ----------
+// ---------- Anmeldung ----------
 
-// Wird nach erfolgreicher Anmeldung aufgerufen: lädt die Daten des Benutzers, blendet die Anmeldung aus und zeigt die App
+// Nach der Anmeldung: Daten laden und App anzeigen
 async function appStarten(sitzung) {
   angemeldeterBenutzer = sitzung.user;
   holen("angemeldetAls").textContent = angemeldeterBenutzer.email.split("@")[0];
@@ -347,26 +323,27 @@ async function appStarten(sitzung) {
   anzeigen();
 }
 
-// Anmeldeformular: Benutzername und Passwort an Supabase schicken
 holen("anmeldeformular").addEventListener("submit", async ereignis => {
   ereignis.preventDefault();
   holen("anmeldefehler").textContent = "";
-  // "admin" und "test" sind Kurzformen von admin@example.com und test@example.com
+  // "admin" und "test" kann man ohne @example.com eingeben
   let email = holen("benutzer").value.trim().toLowerCase();
   if (!email.includes("@")) email += "@example.com";
   const { data, error } = await verbindung.auth.signInWithPassword({ email: email, password: holen("passwort").value });
-  if (error) return holen("anmeldefehler").textContent = "Anmeldung fehlgeschlagen: " + error.message;
+  if (error) {
+    holen("anmeldefehler").textContent = "Anmeldung fehlgeschlagen: " + error.message;
+    return;
+  }
   holen("passwort").value = "";
   appStarten(data.session);
 });
 
-// Abmelden: Sitzung beenden und Seite neu laden
 holen("abmelden").onclick = async () => {
   await verbindung.auth.signOut();
   location.reload();
 };
 
-// Beim Öffnen der Seite: Ist die Sitzung vom letzten Besuch noch gültig, wird direkt angemeldet
+// Wenn man noch vom letzten Mal angemeldet ist, direkt in die App
 verbindung.auth.getSession().then(({ data }) => {
   if (data.session) appStarten(data.session);
 });

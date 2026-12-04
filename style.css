@@ -1,5 +1,3 @@
-/* Ausgaben-Tracker: Aussehen der Seite */
-
 :root {
   --hintergrund: #eef1f5;
   --fläche: #ffffff;
@@ -11,7 +9,7 @@
   --fehlerfarbe: #b42318;
 }
 
-*, *::before, *::after {
+* {
   box-sizing: border-box;
 }
 
@@ -266,10 +264,9 @@ button.gefahr {
   font-weight: 600;
 }
 
-/* Hilfsklassen (ersetzen Inline-Styles im HTML) */
 .navigation input { width: auto; }
 
-/* Datums- und Monatsfelder: auf dem Handy nicht breiter als die Karte, Text links */
+/* iPhone: Datumsfeld sonst breiter als die Karte und Text zentriert */
 input[type="date"], input[type="month"] {
   min-width: 0;
   max-width: 100%;
